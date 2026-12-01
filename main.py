@@ -1,90 +1,174 @@
 #Main file
+#Coordinates the input settings, energy calculations and plotting of NEB structures.
+#Individual functions are defined in separate modules and imported below.
 
-#All functions are located within external files. Many of them reference each other.
-#Only three are run independently and should be called within this main file (see below)
-from io_utils import find_transition #Collect file locations (POSCAR, CONTCAR, ACF.dat) for subsequent call
-from plotting import plot_structure #Plot Initial/Final structures
-from inputs import get_reference_settings, choose_neb_display, choose_energy_display, choose_energy_mode #Input codes
+from io_utils import find_transition #Locate NEB systems and their input files
+from plotting import plot_structure #Visualise NEB structures and their energies
+from analysis import calculate_relative_gibbs_energies #Calculate relative Gibbs Free Energy 
+from inputs import (get_reference_settings, choose_neb_display, choose_energy_display, choose_energy_mode, 
+                    choose_setting_mode, choose_zpe_mode, choose_entropy_mode, choose_zpe_source, 
+                    choose_entropy_source, manual_temperature) #Collect user settings
 import os #Operating system
 
-#Define the main function to run imported functions
+#Main function controlling the NEB analysis and plotting workflow
 def main(base,repeat=(1,1,1),save_dir="NEB_plots",views=None,element_colors=None,layout="horizontal",
          labels=None,styles=None,reference_folder=None,reference_symbols=None):
 
-    #Choose which NEB structures will be displayed
+    #Select which NEB structures to display
     display = choose_neb_display()
 
-    #Choose whether energy information will be displayed
+    #Choose whether to calculate and display Gibbs energies
     add_energies = choose_energy_display()
 
-    #Choose which energy information will be displayed
+    #Select the energy display mode when all NEB images are shown
     if add_energies and display == "ini_all_fin":
         energy_mode = choose_energy_mode()
     else:
         energy_mode = "key"
 
-    #Collect file locations for all NEB systems
+    #Locate all NEB systems and their associated input files
     structure_files = find_transition(base)
-
     if not structure_files:
         print(f"No valid NEB transitions found in: {base}.")
         return
+    
+    #Choose whether ZPE settings apply globally or individually
+    if add_energies:
 
-    #Process each NEB system
+        #Choose whether ZPE settings apply globally or individually
+        zpe_mode = choose_setting_mode("ZPE")
+        global_include_zpe = None
+        global_zpe_source = None
+
+        #Collect global ZPE settings if global mode is selected
+        if zpe_mode == "global":
+            global_include_zpe = choose_zpe_mode()
+            if global_include_zpe:
+                global_zpe_source = choose_zpe_source()
+
+        #Choose whether vibrational entropy settings apply globally or individually
+        entropy_mode = choose_setting_mode("vibrational entropy")
+        global_include_entropy = None
+        global_entropy_source = None
+
+        #Collect global entropy settings if global mode is selected
+        if entropy_mode == "global":
+            global_include_entropy = choose_entropy_mode()
+            if global_include_entropy:
+                global_entropy_source = choose_entropy_source()
+
+        #Select the temperature setting mode only if entropy is to be included
+        if entropy_mode == "individual" or global_include_entropy:
+            temperature_mode = choose_setting_mode("temperature")
+        else:
+            temperature_mode = None
+
+        #Initialise the global temperature; it will be requested when first needed
+        global_temperature = None
+    
+    #Process each NEB system individually
     for res in structure_files:
 
+        #Generate a readable name for the current NEB system
         parts = res["transition"].split(os.sep)
         transition_name = "_".join(parts)
         print(f"\nProcessing: {transition_name}...")
 
-        try: #Output the name of the transition here to enable the user to know which system has been processed
-            plot_structure(res,repeat,save_dir,views,element_colors,layout,labels,styles,display,
-                           add_energies,energy_mode,reference_folder,reference_symbols)
-            
-        except Exception as e: #In case the file name cannot be found, pass an error message and distinguish the error message
+        try:
+            #Collect thermodynamic settings only when Gibbs energy calculations are requested
+            if add_energies:
+                #Set ZPE inclusion and data source for the current system
+                if zpe_mode == "global":
+                    include_zpe = global_include_zpe
+                    zpe_source = global_zpe_source
+                else:
+                    #Request individual ZPE settings
+                    include_zpe = choose_zpe_mode()
+                    zpe_source = choose_zpe_source() if include_zpe else None
+
+                #Set vibrational entropy inclusion and data source for the current system
+                if entropy_mode == "global":
+                    include_entropy = global_include_entropy
+                    entropy_source = global_entropy_source
+                else:
+                    #Request individual entropy settings
+                    include_entropy = choose_entropy_mode()
+                    entropy_source = choose_entropy_source() if include_entropy else None
+
+                #Collect temperature only when vibrational entropy is included
+                temperature = None
+
+                if include_entropy:
+                    if temperature_mode == "global":
+                        #Request the global temperature only once and reuse it for subsequent systems
+                        if global_temperature is None:
+                            global_temperature = manual_temperature()
+                        temperature = global_temperature
+                    #Request a separate temperature for the current system
+                    elif temperature_mode == "individual":
+                        temperature = manual_temperature(transition_name)
+
+            #Initialise the energy information
+            image_energies = None
+            reaction_energy = None
+
+            #Calculate relative Gibbs energies only when energy display is enabled
+            if add_energies:
+                #Sort NEB image numbers into ascending order
+                image_numbers = sorted(res["neb_structures"])
+                #Calculate relative Gibbs energies and the overall reaction energy
+                image_energies, reaction_energy = calculate_relative_gibbs_energies(image_files=res["image_files"], image_numbers=image_numbers, neb_file=res["neb_file"],
+                                                                                        temperature=temperature, system=transition_name, include_zpe=include_zpe,
+                                                                                        include_entropy=include_entropy, zpe_source=zpe_source,
+                                                                                        entropy_source=entropy_source)
+            #Plot the NEB structures, including energy labels when enabled
+            plot_structure(res, repeat, save_dir, views, element_colors, layout, labels, styles, display, add_energies, energy_mode, reference_folder,
+                            reference_symbols, image_energies=image_energies, reaction_energy=reaction_energy)
+
+        except Exception as e:
+            #Report errors for the current system and continue processing the remaining systems
             print(f"Error processing {res['transition']}: {type(e).__name__}: {e}")
             continue
 
-#Entry point/switch to run function
+#Entry point: run the main function when this script is executed directly
 if __name__ == "__main__":
-    base = os.getcwd()   # start from script location
+    base = os.getcwd() #Use the current working directory as the starting directory
 
-    # Optional reference surface for consistent substrate visualisation.
-    # Ensure the reference and input structures have compatible cell dimensions, cell orientation, and ordering of the selected substrate atoms.
-    # The reference is for visualisation.
+    #Optional reference structure for consistent substrate visualisation.
+    #The reference and input structures should have compatible cell dimensions, cell orientation and ordering of the selected substrate atoms.
+    #The reference structure is used for visualisation only; it does not affect energy calculations.
 
-    # Reference structure settings
-    reference_symbols = ("Ni",) #This can be ignored or changed to None unless an element(s) is to be specified
-    reference_folder = "Reference" #This can be ignored or changed to None unless a folder is to be specified
+    #Set reference structure options
+    reference_symbols = ("Ni",) #Elements to select from the reference structure; use None to disable selection
+    reference_folder = "Reference" #Folder containing the reference structure; use None to disable the referenc
     reference_folder, reference_symbols = get_reference_settings(reference_symbols,reference_folder)
 
-    repeat = (1,1,1) #In case of adsorbate atoms extending over the unit cell, this will increase the size of periodicity
+    repeat = (1,1,1) #Repeat the unit cell to improve visualisation of structures extending across cell boundaries
 
-    save_dir="NEB_plots" #Save folder
+    save_dir="NEB_plots" #Directory in which the generated plots are saved
 
-    views = [ #Different rotations to view atomic/surface configurations
-    ('0x,0y,0z'),     # top
-    #('-90x,0y,0z'),    # side
-    #('-90x,-90y,0z'), # front
-    ] #Choose one of ('0x,0y,0z') #top, ('90x,0y,0z') #side, ('-90x,-90y,0z') #front, or add other rotations as desired
+    views = [ #Specify viewing orientations for the structures
+    ('0x,0y,0z'),     #Top view
+    #('-90x,0y,0z'),    #Side view
+    #('-90x,-90y,0z'), #Front view
+    ] #Add or modify orientations as required
 
-    element_colors = { #Define desired colors for atoms in POSCAR/CONTCAR if desired
+    element_colors = { #Define custom colors for selected elements
         "Ni": "lightgray",
         "C": "black",
         #"O": "red", #O is already red by default
         #"H": "white", #H is already white by default
         }
     
-    layout = "horizontal" #also "vertical"
-    #"horizontal" arranges all images horizontally, "vertical" arranges all images vertically
+    layout = "horizontal" #Arrange plots horizontally; alternatively, use "vertical"
 
-    #Different labels
+    #Define labels for the initial, transition-state and final structures
     labels = {
     "initial": "Initial",
     "ts": "Transition",
     "final": "Final"}
 
-    #Font styles
+    #Define font styles for plot headings
     styles = {
     "heading": {
         "fontname": "Times New Roman",
@@ -92,4 +176,5 @@ if __name__ == "__main__":
         "fontweight": "bold"}
     }
 
+    #Run the NEB analysis and plotting workflow
     main(base, repeat, save_dir, views, element_colors, layout, labels, styles, reference_folder, reference_symbols) #Start main function

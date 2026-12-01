@@ -1,44 +1,48 @@
-#Calculate covalent radii and atomic shifts
+#Calculate covalent radii and apply atomic shifts
 
 import numpy as np #Mathematical calculations
 from ase.data import covalent_radii, atomic_numbers #Collect atomic data
 
-#Calculate maximum covalent radius based on the elements present
+#Determine the maximum covalent radius among the atoms in a structure
 def max_radius(atoms):
     symbols = atoms.get_chemical_symbols()
     radii = [covalent_radii[atomic_numbers[s]] for s in symbols]
-    return max(radii) #Use the diameter instead for future calculations
+    return max(radii) #The maximum radius is used to calculate the shift distance
 
-#Create a vector that indicates the direction of the shift
+#Generate a translation vector from manually entered integer multiples
 def build_shift(atoms,get_int):
 
-    from plotting import view_cleanup #Create a temporary figure(s)
+    from plotting import view_cleanup #Import here to avoid a circular module dependency
     
-    shift = np.zeros(3) #Initiate variable with zeroes
-    d = 2*max_radius(atoms) #Use the maximum atomic diameter
+    shift = np.zeros(3) #Initialise the shift vector
+    d = 2*max_radius(atoms) #Calculate the maximum covalent diameter to use as the shift unit
 
-    #Input a message to subsequently preview the structure
+    #Display the original structure before requesting a shift
     print("\nPreviewing structure.")
     view_cleanup(atoms)
 
-    #Print a message to present the shift, especially in case of changes to the relative atom
+    #Display the calculated shift distance
     print(f"\nManual shift using the maximum radius (converted to diameter) = {d:.3f} Å.")
 
-    #Input shifts to move the system based on the integer multiplied by the maximum covalent diameter. Sign is important here as well. Negative sign means left/down shift. Positive sign means right/up shift.
+    #Request integer multiples of the diameter for the x and y directions
+    #Negative values shift left/down; positive values shift right/up
     nx = get_int("Shift in x (multiples of diameter, N.B. negative = left, positive = right): ")
     ny = get_int("Shift in y (multiples of diameter, N.B. negative = down, positive = up): ")
-    #Shifts multiplied here
+
+    #Convert the requested multiples into Cartesian displacement values
     shift[0] = nx*d
     shift[1] = ny*d
 
-    return shift #Return shift
+    return shift
 
-#Apply a shift to an atomic structure
+#Apply a translation to an atomic structure without modifying the original
 def apply_shift(atoms, shift):
 
-    atoms_translate = atoms.copy() #Cannot return atoms without changing variable name, otherwise the original structure will be retained
-    atoms_translate.translate(shift) #Shift here
-    atoms_translate.wrap() #Wrap back into unit cell
+    #Work on a copy to preserve the original atomic structure
+    atoms_translate = atoms.copy()
 
-    #Return translated atoms
+    #Apply the translation and wrap atoms back into the unit cell
+    atoms_translate.translate(shift)
+    atoms_translate.wrap()
+
     return atoms_translate
